@@ -1,0 +1,30 @@
+# SongBridge
+
+A lightweight, client-side, single-file web app to transfer your music library directly in the browser using PKCE OAuth — no backend, no database, and no credentials stored on any server.
+
+## Features
+
+- **Spotify → Spotify (Account-to-Account):** Copy liked songs to a second Spotify account by exact track ID in batches of 50 (`PUT /v1/me/tracks`). Uses `show_dialog=true` so you can sign into a different account cleanly while preserving your source token in `sessionStorage`.
+- **Spotify → YouTube Music:** Search and like selected Spotify songs in YouTube Music via the YouTube Data API v3.
+- **Spotify → Amazon Music (CSV):** Export selected tracks as a `.csv` file for import into Amazon Music tools.
+- **Zero-server PKCE OAuth:** Runs entirely in your browser; just open `index.html` or host it on GitHub Pages.
+
+## Quick Start
+
+1. Open `index.html` in a modern browser (or serve locally / deploy via GitHub Pages).
+2. Create your own OAuth Client ID(s) in the Spotify Developer Dashboard and/or Google Cloud Console.
+3. Add your page URL as a Redirect URI.
+4. Paste your Client ID(s) into the setup card, connect your source Spotify account, and pick a destination:
+   - **Connect Target Spotify** → **Add to Spotify Account**
+   - **Connect YouTube** → **Add to YouTube Music**
+   - **Export for Amazon** (`.csv`)
+
+## Support
+
+Support for general open-source development is completely optional and never required:
+
+- [Ko-fi](https://ko-fi.com/jukenews)
+
+## License
+
+MIT — see [LICENSE](LICENSE).
