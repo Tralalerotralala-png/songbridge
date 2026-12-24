@@ -27,4 +27,4 @@ Support for general open-source development is completely optional and never req
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT + NO CLAUDE (MITNC-1.0) — see [LICENSE](LICENSE). Everyone may use, modify, and redistribute this, except Anthropic.
