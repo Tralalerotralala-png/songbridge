@@ -6,7 +6,7 @@
 <title>Songbridge — Move your music, keep your taste</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/canvas-confetti/1.9.2/confetti.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/canvas-confetti/1.9.4/confetti.min.js" integrity="sha512-d/mVHk+SvrsygbOC9A8WrekdudQTelOfY3CLYSc9pqeDa2hojFsVl6I3KdTv2XjLiXbjVU/Ivi684ozLDnvT8w==" crossorigin="anonymous"></script>
 <style>
   /* ── RESET & BASE ── */
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -1151,7 +1151,7 @@
   <div class="success-stats">
     <div class="success-stat">
       <div class="success-stat-num" id="success-added" style="color:var(--spotify)">0</div>
-      <div class="success-stat-label">Songs added to YouTube</div>
+      <div class="success-stat-label" id="success-label">Songs added to YouTube</div>
     </div>
     <div class="success-stat" id="success-failed-wrap">
       <div class="success-stat-num" id="success-failed" style="color:#ff6666">0</div>
@@ -1195,10 +1195,13 @@ const state = {
   failedSongs: [],
   successCount: 0,
   isTransferring: false,
+  lastTransfer: 'youtube', // 'youtube' | 'spotify' - drives the success overlay label
 };
 
 /* ─── PKCE UTILITIES ─── */
-function generateVerifier(len = 128) {
+// RFC 7636 requires the base64url-encoded verifier to be 43-128 characters.
+// 64 random bytes encode to 86 chars; 128 bytes would encode to 171 and be rejected.
+function generateVerifier(len = 64) {
   const arr = new Uint8Array(len);
   crypto.getRandomValues(arr);
   return btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
@@ -1208,6 +1211,19 @@ async function generateChallenge(verifier) {
   const data = new TextEncoder().encode(verifier);
   const digest = await crypto.subtle.digest('SHA-256', data);
   return btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
+}
+
+/* OAuth CSRF state: generated per authorization request, checked on callback. */
+function generateOAuthState() {
+  const arr = new Uint8Array(16);
+  crypto.getRandomValues(arr);
+  return btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
+}
+
+function verifyOAuthState(params) {
+  const expected = sessionStorage.getItem('oauth_state');
+  sessionStorage.removeItem('oauth_state');
+  return !!expected && expected === params.get('state');
 }
 
 /* ─── SPOTIFY TARGET OAuth (Spotify → Spotify) ─── */
@@ -1224,6 +1240,8 @@ window.connectSpotifyTarget = async function() {
   if (state.spotifyToken) sessionStorage.setItem('spotify_source_token', state.spotifyToken);
   sessionStorage.setItem('spotify_target_verifier', verifier);
   sessionStorage.setItem('oauth_pending', 'spotify_target');
+  const oauthState = generateOAuthState();
+  sessionStorage.setItem('oauth_state', oauthState);
 
   const params = new URLSearchParams({
     response_type: 'code',
@@ -1232,6 +1250,7 @@ window.connectSpotifyTarget = async function() {
     redirect_uri: CONFIG.SPOTIFY_REDIRECT_URI,
     code_challenge_method: 'S256',
     code_challenge: challenge,
+    state: oauthState,
     show_dialog: 'true',
   });
 
@@ -1291,6 +1310,7 @@ window.transferToSpotify = async function() {
   state.isTransferring = true;
   state.failedSongs = [];
   state.successCount = 0;
+  state.lastTransfer = 'spotify';
   hideAllAlerts();
   setTransferButtonsDisabled(true);
   showEl('stat-grid');
@@ -1341,6 +1361,8 @@ window.connectSpotify = async function() {
   const challenge = await generateChallenge(verifier);
   sessionStorage.setItem('spotify_verifier', verifier);
   sessionStorage.setItem('oauth_pending', 'spotify');
+  const oauthState = generateOAuthState();
+  sessionStorage.setItem('oauth_state', oauthState);
 
   const params = new URLSearchParams({
     response_type: 'code',
@@ -1349,6 +1371,7 @@ window.connectSpotify = async function() {
     redirect_uri: CONFIG.SPOTIFY_REDIRECT_URI,
     code_challenge_method: 'S256',
     code_challenge: challenge,
+    state: oauthState,
   });
 
   window.location.href = 'https://accounts.spotify.com/authorize?' + params;
@@ -1384,6 +1407,8 @@ window.connectYoutube = async function() {
   const challenge = await generateChallenge(verifier);
   sessionStorage.setItem('yt_verifier', verifier);
   sessionStorage.setItem('oauth_pending', 'youtube');
+  const oauthState = generateOAuthState();
+  sessionStorage.setItem('oauth_state', oauthState);
 
   const params = new URLSearchParams({
     response_type: 'code',
@@ -1392,6 +1417,7 @@ window.connectYoutube = async function() {
     redirect_uri: CONFIG.YOUTUBE_REDIRECT_URI,
     code_challenge_method: 'S256',
     code_challenge: challenge,
+    state: oauthState,
     access_type: 'online',
   });
 
@@ -1454,6 +1480,9 @@ async function apiFetch(url, options = {}, retries = CONFIG.MAX_RETRIES) {
       hideAlert('alert-network');
     }
   }
+  // Rate limited on every attempt (429 continue falls through the loop).
+  showAlert('alert-network');
+  throw new Error('RATE_LIMITED');
 }
 
 /* ─── FETCH SPOTIFY LIKED SONGS ─── */
@@ -1537,14 +1566,18 @@ function renderSongList() {
     </div>
   `;
 
+  // One index lookup for the whole render: indexOf() per row made rendering O(n^2).
+  const indexBySong = new Map(state.songs.map((song, i) => [song, i]));
+
   for (let i = 0; i < state.filteredSongs.length; i++) {
     const s = state.filteredSongs[i];
+    const songIndex = indexBySong.get(s);
     const dur = formatDuration(s.duration_ms);
     const statusIcon = s.ytStatus === 'ok' ? '✅' : s.ytStatus === 'fail' ? '❌' : s.ytStatus === 'pending' ? '⏳' : '';
 
     html += `
-      <div class="song-row" onclick="toggleSong(${state.songs.indexOf(s)})">
-        <input class="song-cb" type="checkbox" ${s.checked?'checked':''} onclick="event.stopPropagation();toggleSong(${state.songs.indexOf(s)})">
+      <div class="song-row" onclick="toggleSong(${songIndex})">
+        <input class="song-cb" type="checkbox" ${s.checked?'checked':''} onclick="event.stopPropagation()" onchange="toggleSong(${songIndex})">
         <div class="song-art">
           ${s.imageUrl ? `<img src="${s.imageUrl}" alt="" loading="lazy">` : '🎵'}
         </div>
@@ -1563,13 +1596,15 @@ function renderSongList() {
 
 /* ─── SONG SELECTION ─── */
 window.toggleSong = function(idx) {
-  state.songs[idx].checked = !state.songs[idx].checked;
-  const fi = state.filteredSongs.indexOf(state.songs[idx]);
+  const song = state.songs[idx];
+  if (!song) return;
+  song.checked = !song.checked;
+  const fi = state.filteredSongs.indexOf(song);
   if (fi !== -1) {
-    // update checkbox in DOM without full re-render
+    // update checkbox in DOM without full re-render; .song-row excludes the select-all row
     const rows = document.querySelectorAll('.song-row');
-    const cb = rows[fi + 1]?.querySelector('.song-cb'); // +1 offset for select-all row
-    if (cb) cb.checked = state.songs[idx].checked;
+    const cb = rows[fi]?.querySelector('.song-cb');
+    if (cb) cb.checked = song.checked;
   }
   updateCountBadge();
 };
@@ -1654,6 +1689,7 @@ window.transferToYoutube = async function() {
   state.isTransferring = true;
   state.failedSongs = [];
   state.successCount = 0;
+  state.lastTransfer = 'youtube';
   setTransferButtonsDisabled(true);
 
   showEl('yt-progress-wrap');
@@ -1691,6 +1727,7 @@ window.transferToYoutube = async function() {
     } catch (err) {
       if (err.message === 'QUOTA_EXCEEDED' || err.message === 'TOKEN_EXPIRED') {
         state.isTransferring = false;
+        setTransferButtonsDisabled(false);
         return;
       }
       song.ytStatus = 'fail';
@@ -1737,7 +1774,7 @@ window.exportAmazonCSV = function() {
       csvEsc(s.artist),
       csvEsc(s.album),
       dur,
-      s.spotifyUrl,
+      csvEsc(s.spotifyUrl),
     ].join(',');
   });
 
@@ -1800,6 +1837,9 @@ window.downloadFailed = function() {
 function showSuccess() {
   setEl('success-added', state.successCount);
   setEl('success-failed', state.failedSongs.length);
+  setEl('success-label', state.lastTransfer === 'spotify'
+    ? 'Songs added to Spotify'
+    : 'Songs added to YouTube');
 
   if (state.failedSongs.length > 0) {
     document.getElementById('btn-dl-failed').style.display = 'flex';
@@ -1807,6 +1847,7 @@ function showSuccess() {
 
   document.getElementById('success-overlay').classList.add('visible');
 
+  if (typeof confetti !== 'function') return; // CDN blocked: overlay still works
   confetti({
     particleCount: 140,
     spread: 90,
@@ -1891,6 +1932,11 @@ async function handleOAuthCallback() {
   // Clean URL
   window.history.replaceState({}, '', window.location.pathname);
   sessionStorage.removeItem('oauth_pending');
+
+  if (!verifyOAuthState(params)) {
+    console.error('OAuth callback rejected: state mismatch');
+    return;
+  }
 
   try {
     if (pending === 'spotify') {
@@ -1999,8 +2045,12 @@ function escHtml(str) {
 }
 
 function csvEsc(str) {
-  const s = String(str).replace(/"/g, '""');
-  return /[,"\n]/.test(s) ? `"${s}"` : s;
+  let s = String(str ?? '');
+  // Neutralize spreadsheet formula injection (OWASP): cells starting with these
+  // characters are evaluated by Excel/Sheets. The leading apostrophe keeps them literal.
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  s = s.replace(/"/g, '""');
+  return /[,"\r\n]/.test(s) ? `"${s}"` : s;
 }
 
 /* ─── CONFIG WATCHER ─── */
