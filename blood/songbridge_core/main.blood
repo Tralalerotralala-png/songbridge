@@ -1,0 +1,56 @@
+namespace sb_core
+
+/// Row shape accepted on stdin / file: a JSON array of track objects such as the
+/// objects SongBridge keeps in `state.songs` (missing fields default to empty/0).
+@derive(std.Json)
+pub struct TrackJson {
+    id: str = "",
+    title: str = "",
+    artist: str = "",
+    album: str = "",
+    duration_ms: i64 = 0,
+    spotify_url: str = "",
+}
+
+pub fn to_track(move r: TrackJson) -> Track {
+    Track { id: r.id, title: r.title, artist: r.artist, album: r.album, duration_ms: r.duration_ms, spotify_url: r.spotify_url }
+}
+
+/// Read a JSON array of tracks from a file (or stdin) and print the Amazon/CSV export.
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        let raw = if a.len() > 0 {
+            std.sys.Fs.read_text(a[0])?
+        } else {
+            std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        }
+        let rows = std.json.decode<Vec<TrackJson>>(raw)?
+        let tracks = Vec.new<Track>()
+        for r in move rows {
+            tracks.push(to_track(move r))
+        }
+        // Summary goes to stderr so stdout stays a clean CSV file.
+        let ids = Vec.new<str>()
+        for t in tracks {
+            if is_track_id(t.id) {
+                ids.push(t.id.clone())
+            }
+        }
+        let batches = chunk_ids(ids, 50)
+        let total = total_duration_ms(tracks)
+        std.sys.Stdio.eprintln("${std.text.show(tracks.len())} tracks, ${std.text.show(batches.len())} Spotify batch(es) of up to 50, total ${format_duration(total)}")
+        let csv = build_csv(tracks)
+        std.sys.Stdio.write_out(std.bytes.of_str(csv))?
+    }
+}
+
+test "json rows convert to tracks" {
+    let raw = r#"[{"title":"Song, One","artist":"A","album":"Al","duration_ms":61000,"spotify_url":"https://open.spotify.com/track/x"}]"#
+    let rows = std.json.decode<Vec<TrackJson>>(raw) ?
+    assert rows.len() == 1
+    let t = to_track(move rows.get(0) ?)
+    assert t.id == ""
+    assert t.title == "Song, One"
+    assert csv_row(t) == "\"Song, One\",A,Al,1:01,https://open.spotify.com/track/x"
+}

@@ -1,0 +1,170 @@
+namespace sb_core
+
+/// A liked track, shaped like the objects SongBridge keeps in `state.songs`.
+pub struct Track {
+    id: str,
+    title: str,
+    artist: str,
+    album: str,
+    duration_ms: i64,
+    spotify_url: str,
+}
+
+/// Format milliseconds the way the web app does: m:ss (zero-padded seconds).
+pub fn format_duration(ms: i64) -> str {
+    let total = if ms < 0 { 0 } else { ms / 1000 }
+    let minutes = total / 60
+    let seconds = total % 60
+    let pad = if seconds < 10 { "0" } else { "" }
+    "${std.text.show(minutes)}:${pad}${std.text.show(seconds)}"
+}
+
+/// RFC 4180 field quoting plus OWASP formula-injection neutralization:
+/// a leading apostrophe is added when the cell starts with = + - @ TAB CR.
+pub fn csv_escape(input: str) -> str {
+    let s = input.clone()
+    if s.len() > 0 {
+        let c = s.byte(0)
+        if c == 61 || c == 43 || c == 45 || c == 64 || c == 9 || c == 13 {
+            let guarded = "'"
+            guarded.push(input)
+            s = guarded
+        }
+    }
+    let needs_quotes = s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")
+    let quoted = s.replace("\"", "\"\"")
+    if needs_quotes {
+        "\"${quoted}\""
+    } else {
+        quoted
+    }
+}
+
+pub fn export_header() -> str {
+    "Title,Artist,Album,Duration,Spotify URL"
+}
+
+pub fn csv_row(t: Track) -> str {
+    "${csv_escape(t.title)},${csv_escape(t.artist)},${csv_escape(t.album)},${format_duration(t.duration_ms)},${csv_escape(t.spotify_url)}"
+}
+
+pub fn build_csv(tracks: Vec<Track>) -> str {
+    let lines = Vec.new<str>()
+    lines.push(export_header())
+    for t in tracks {
+        lines.push(csv_row(t))
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Split track ids into batches of at most `size` (Spotify accepts 50 per PUT /v1/me/tracks).
+pub fn chunk_ids(ids: Vec<str>, size: u64) -> Vec<Vec<str>> {
+    let batches = Vec.new<Vec<str>>()
+    if size == 0 {
+        return batches
+    }
+    let current = Vec.new<str>()
+    for id in ids {
+        if current.len() == size {
+            batches.push(move current)
+            current = Vec.new<str>()
+        }
+        current.push(id.clone())
+    }
+    if current.len() > 0 {
+        batches.push(move current)
+    }
+    batches
+}
+
+/// Spotify track ids are 22 characters of base-62 (the web app skips null ids).
+pub fn is_track_id(id: str) -> bool {
+    if id.len() != 22 {
+        return false
+    }
+    for b in std.bytes.of_str(id) {
+        let ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+pub fn total_duration_ms(tracks: Vec<Track>) -> i64 {
+    let total: i64 = 0
+    for t in tracks {
+        if t.duration_ms > 0 {
+            total = total + t.duration_ms
+        }
+    }
+    total
+}
+
+test "format_duration matches the web app" {
+    assert format_duration(0) == "0:00"
+    assert format_duration(61000) == "1:01"
+    assert format_duration(3723000) == "62:03"
+    assert format_duration(-5) == "0:00"
+}
+
+test "csv_escape quotes fields" {
+    assert csv_escape("Title") == "Title"
+    assert csv_escape("Song, Part 2") == "\"Song, Part 2\""
+    assert csv_escape("He said \"hi\"") == "\"He said \"\"hi\"\"\""
+    assert csv_escape("Line\nBreak") == "\"Line\nBreak\""
+}
+
+test "csv_escape neutralizes formula injection" {
+    assert csv_escape("=1+1") == "'=1+1"
+    assert csv_escape("+1 Track") == "'+1 Track"
+    assert csv_escape("-Track") == "'-Track"
+    assert csv_escape("@mention") == "'@mention"
+    assert csv_escape("=HYPERLINK(\"http://x\")") == "\"'=HYPERLINK(\"\"http://x\"\")\""
+}
+
+test "build_csv writes header and rows" {
+    let tracks = Vec.new<Track>()
+    tracks.push(Track { id: "abc", title: "Song, One", artist: "A", album: "Al", duration_ms: 61000, spotify_url: "https://open.spotify.com/track/abc" })
+    tracks.push(Track { id: "def", title: "=Evil", artist: "B", album: "Al2", duration_ms: 0, spotify_url: "" })
+    let csv = build_csv(tracks)
+    let lines = csv.lines()
+    assert lines.len() == 3
+    assert lines[0] == "Title,Artist,Album,Duration,Spotify URL"
+    assert lines[1] == "\"Song, One\",A,Al,1:01,https://open.spotify.com/track/abc"
+    assert lines[2] == "'=Evil,B,Al2,0:00,"
+}
+
+test "chunk_ids splits into batches of 50" {
+    let ids = Vec.new<str>()
+    for i in 0..103 {
+        ids.push("id")
+    }
+    let batches = chunk_ids(ids, 50)
+    assert batches.len() == 3
+    assert batches[0].len() == 50
+    assert batches[1].len() == 50
+    assert batches[2].len() == 3
+}
+
+test "chunk_ids edge cases" {
+    let empty = Vec.new<str>()
+    assert chunk_ids(empty, 50).len() == 0
+    let one = Vec.new<str>()
+    one.push("a")
+    assert chunk_ids(one, 0).len() == 0
+}
+
+test "is_track_id validates spotify ids" {
+    assert is_track_id("4uLU6hMCjMI75M1A2tKUQC")
+    assert !is_track_id("short")
+    assert !is_track_id("4uLU6hMCjMI75M1A2tKUQ!")
+    assert !is_track_id("4uLU6hMCjMI75M1A2tKUQCD")
+}
+
+test "total_duration_ms ignores negatives" {
+    let tracks = Vec.new<Track>()
+    tracks.push(Track { id: "a", title: "a", artist: "a", album: "a", duration_ms: 1000, spotify_url: "" })
+    tracks.push(Track { id: "b", title: "b", artist: "b", album: "b", duration_ms: -50, spotify_url: "" })
+    assert total_duration_ms(tracks) == 1000
+}
