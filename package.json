@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Client-side, single-file Spotify library transfer tool (PKCE OAuth, no backend).",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "test": "node --test tests/*.test.mjs"
   }
