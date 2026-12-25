@@ -19,10 +19,11 @@ The pure data layer of the app — the parts with no DOM and no browser OAuth:
 blood check
 blood lint
 blood test --engine vm
-blood build --release --emit ir -o ir-out   # release codegen (native link needs the MSVC CRT, see below)
+blood build --release --emit ir -o ir-out   # release codegen (VM-free IR)
+blood build --release                        # native sb_core.exe (run from a VS developer environment, see below)
 ```
 
-Once native linking works: `sb_core.exe tracks.json > tracks.csv` prints the CSV on stdout (or reads JSON from stdin).
+`sb_core.exe tracks.json > tracks.csv` prints the CSV on stdout (or reads JSON from stdin).
 
 ## Not worth rewriting in Blood (stays in `index.html`)
 
@@ -36,4 +37,4 @@ Once native linking works: `sb_core.exe tracks.json > tracks.csv` prints the CSV
 - `blood lint` → `ok: 0 lint findings`
 - `blood test --engine vm` → `9 passed, 0 failed` (the VM lane is used because native linking needs the MSVC CRT libraries)
 - `blood build --release --emit ir -o ir-out` → `emit-ir: 36 shards`
-- `blood build --release` (native exe) → fails at link: `lld-link: error: could not open 'legacy_stdio_definitions.lib' / 'msvcrt.lib' / 'vcruntime.lib'`. This machine has Visual Studio 18 with LLVM but no MSVC C++ toolset libraries; installing the "Desktop development with C++" workload (or VS Build Tools) enables native Blood binaries.
+- `blood build --release` (native exe) → `ok: built sb_core.main -> sb_core.exe` (57 KB), run on G's VS Build Tools 2026 (MSVC 14.51.36231 + Windows SDK 10.0.26100.0). Blood discovers MSVC from the Visual Studio developer environment: from a plain shell it fails to find `legacy_stdio_definitions.lib` / `msvcrt.lib` / `vcruntime.lib`; run `call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64` first (or use the x64 Native Tools Command Prompt), which sets `VCToolsInstallDir` / `WindowsSdkDir` / `WindowsSDKVersion`.
