@@ -20,6 +20,21 @@ A lightweight, client-side, single-file web app to transfer your music library d
    - **Connect YouTube** → **Add to YouTube Music**
    - **Export for Amazon** (`.csv`)
 
+## Privacy & security
+
+- Authorization uses OAuth 2.0 Authorization Code with PKCE (S256). There is no client secret anywhere in the page.
+- Each authorization request carries a random `state` value that is verified on callback to prevent login-CSRF.
+- Access tokens live in memory and, for the target account / client IDs, in `sessionStorage`; they are cleared when the tab is closed. No cookies, no analytics, no backend.
+- The Spotify scopes requested are `user-library-read` (source), `user-library-modify user-read-private` (target) and `https://www.googleapis.com/auth/youtube` (YouTube). Each is only requested when you start that flow.
+- CSV export neutralizes spreadsheet formula injection (cells starting with `=`, `+`, `-` or `@` get a leading apostrophe).
+- The only third-party runtime scripts are Google Fonts and `canvas-confetti` (pinned to 1.9.4 with a Subresource Integrity hash). If the CDN is blocked, the app still works without confetti.
+
+## Tests
+
+```sh
+npm test          # node --test: syntax-checks the inline module and tests pure helpers against index.html
+```
+
 ## Support
 
 Support for general open-source development is completely optional and never required:
