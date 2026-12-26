@@ -40,6 +40,7 @@ npm test          # node --test: syntax-checks the inline module and tests pure 
 Support for general open-source development is completely optional and never required:
 
 - [Ko-fi](https://ko-fi.com/jukenews)
+- **[GoFundMe](https://gofund.me/267a0abd9)** — help me pay for my medical bills (optional and never required).
 
 ## License
 
